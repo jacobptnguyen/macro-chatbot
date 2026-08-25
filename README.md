@@ -47,7 +47,7 @@ macro-chatbot/
 
 1. Clone the repository and enter the project directory:
    ```bash
-   git clone <this-repo-url>
+   git clone https://github.com/jacobptnguyen/macro-chatbot.git
    cd macro-chatbot
    ```
 2. (Optional but recommended) create and activate a virtual environment:
