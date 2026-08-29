@@ -1,0 +1,6 @@
+{
+  "provider": "auto",
+  "anthropic_model": "claude-haiku-4-5",
+  "ollama_model": "llama3.1",
+  "ollama_host": "http://localhost:11434"
+}

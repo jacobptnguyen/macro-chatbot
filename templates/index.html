@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Macro Chatbot</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <h1 class="brand">Macro Chatbot</h1>
+      <form method="post" action="{{ url_for('new_chat') }}">
+        <button type="submit" class="new-chat-btn">+ New Chat</button>
+      </form>
+      <nav class="chat-list">
+        {% for id, c in chats.items() %}
+          <a href="{{ url_for('index', chat=id) }}" class="chat-item{{ ' active' if id == active_id else '' }}">
+            {{ c.title }}
+          </a>
+        {% endfor %}
+      </nav>
+    </aside>
+
+    <main class="main">
+      <header class="chat-header">
+        <h2>{{ chat.title }}</h2>
+      </header>
+
+      <div class="messages">
+        {% for m in chat.history %}
+          <div class="row {{ m.role }}">
+            <div class="bubble">{{ m.text }}</div>
+          </div>
+        {% endfor %}
+      </div>
+
+      <div class="composer">
+        {% if chat.state.phase == 'awaiting_ingredient' %}
+          <form method="post" action="{{ url_for('send_message', chat_id=active_id) }}" class="composer-form">
+            <input type="text" name="text" placeholder="e.g. 'chicken breast 200g'" autofocus autocomplete="off">
+            <button type="submit" class="send-btn">Send</button>
+          </form>
+        {% else %}
+          <p class="composer-hint">
+            {% if chat.state.phase == 'awaiting_generate_confirm' %}Generate the recipe now?{% else %}Start a new dish?{% endif %}
+          </p>
+          <form method="post" action="{{ url_for('send_message', chat_id=active_id) }}" class="yn-row">
+            <button type="submit" name="text" value="y" class="yn-btn yes">Yes</button>
+            <button type="submit" name="text" value="n" class="yn-btn no">No</button>
+          </form>
+        {% endif %}
+      </div>
+    </main>
+  </div>
+</body>
+</html>
