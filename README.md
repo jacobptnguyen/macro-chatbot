@@ -49,7 +49,7 @@ Run the web UI:
 ```bash
 python3 app.py
 ```
-Then open `http://localhost:5183`.
+Then open `http://localhost:5173`.
 
 Or run the CLI:
 ```bash
