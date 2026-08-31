@@ -6,7 +6,6 @@ import engine
 
 app = Flask(__name__)
 
-db = engine.load_ingredients_db(engine.DATA_PATH)
 config = engine.load_config(engine.CONFIG_PATH)
 
 CHATS = {}
@@ -57,7 +56,7 @@ def send_message(chat_id):
     text = request.form.get("text", "")
     chat["history"].append({"role": "user", "text": text})
 
-    replies, new_state, _session_over = engine.handle_message(chat["state"], text, db, config)
+    replies, new_state, _session_over = engine.handle_message(chat["state"], text, config)
     chat["state"] = new_state
     for line in replies:
         chat["history"].append({"role": "bot", "text": line})

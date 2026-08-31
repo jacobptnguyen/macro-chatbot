@@ -6,7 +6,7 @@ A chatbot that builds a dish with you one ingredient at a time, then invents an 
 
 ## Overview
 
-You add ingredients to a dish one message at a time, deciding after each one whether to keep building or generate the recipe now. Known ingredients pull exact macros from a curated nutrition table; anything else gets an LLM-estimated macro breakdown, or is rejected outright if it isn't a real ingredient at all. Recipe generation runs on Claude by default and automatically falls back to a local Ollama model if no API key is set or a request fails.
+You add ingredients to a dish one message at a time, deciding after each one whether to keep building or generate the recipe now. Ingredients are looked up against the USDA FoodData Central database for real nutrition data; anything USDA can't match gets an LLM-estimated macro breakdown instead, or is rejected outright if it isn't a real ingredient at all. Recipe generation runs on Claude by default and automatically falls back to a local Ollama model if no API key is set or a request fails.
 
 ## Prerequisites
 
@@ -17,6 +17,7 @@ You add ingredients to a dish one message at a time, deciding after each one whe
     ```bash
     ollama pull llama3.1
     ```
+- A [USDA FoodData Central API key](https://api.data.gov/signup/) (optional, free, recommended) — without one, every ingredient falls back to an LLM-estimated macro breakdown instead of real USDA data.
 
 ## Installation
 
@@ -40,7 +41,7 @@ You add ingredients to a dish one message at a time, deciding after each one whe
 4. Set up environment variables
    ```bash
    cp .env.example .env
-   # then edit .env and add your ANTHROPIC_API_KEY
+   # then edit .env and add your ANTHROPIC_API_KEY and USDA_API_KEY
    ```
 
 ## Usage

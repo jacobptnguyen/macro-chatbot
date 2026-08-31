@@ -7,12 +7,13 @@ from dotenv import load_dotenv
 
 load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))
 
-DATA_PATH = os.path.join(os.path.dirname(__file__), "data", "ingredients.json")
 CONFIG_PATH = os.path.join(os.path.dirname(__file__), "config.json")
 OLLAMA_HOST = "http://localhost:11434"
 OLLAMA_MODEL = "llama3.1"
+USDA_BASE_URL = "https://api.nal.usda.gov/fdc/v1/foods/search"
 DEFAULT_GRAMS = 100.0
 STAPLES = ["salt", "pepper", "oil", "water"]
+PROTEIN_SOURCE_THRESHOLD = 8.0  # grams of protein per 100g to count as a protein source
 
 DEFAULT_CONFIG = {
     "provider": "auto",  # "auto" | "anthropic" | "ollama"
@@ -21,19 +22,7 @@ DEFAULT_CONFIG = {
     "ollama_host": OLLAMA_HOST,
 }
 
-# Ingredients whose primary macro contribution is protein. Used only to decide
-# whether to nudge the LLM toward suggesting a protein substitution — not part
-# of the macro math.
-PROTEIN_SOURCES = {
-    "chicken breast", "ground beef", "salmon", "tofu", "egg", "shrimp",
-    "black beans", "chickpeas", "lentils", "greek yogurt", "cheddar cheese",
-    "peanut butter", "almonds",
-}
-
-
-def load_ingredients_db(path):
-    with open(path, "r") as f:
-        return json.load(f)
+_USDA_CACHE = {}
 
 
 def load_config(path):
@@ -55,14 +44,69 @@ def normalize(text):
     return text.strip().lower()
 
 
-def match_ingredient(user_input, db):
-    """Match normalized user input against a KB key or any of its aliases."""
-    normalized = normalize(user_input)
-    if normalized in db:
-        return normalized
-    for key, entry in db.items():
-        if normalized in [normalize(alias) for alias in entry.get("aliases", [])]:
-            return key
+USDA_NUTRIENT_FIELDS = {
+    "Energy": "calories",
+    "Protein": "protein",
+    "Carbohydrate, by difference": "carbs",
+    "Total lipid (fat)": "fat",
+}
+
+
+def _extract_usda_macros(food):
+    macros = {}
+    for nutrient in food.get("foodNutrients", []):
+        field = USDA_NUTRIENT_FIELDS.get(nutrient.get("nutrientName"))
+        if field and field not in macros:
+            macros[field] = float(nutrient["value"])
+    if set(macros) == set(USDA_NUTRIENT_FIELDS.values()):
+        return macros
+    return None
+
+
+def search_usda(name):
+    """Look up an ingredient's per-100g macros via the USDA FoodData Central
+    search API. Returns (macros, display_name), or None if there's no
+    USDA_API_KEY configured or no usable match. Raises RuntimeError on a
+    network/API failure so the caller can fall back to the LLM estimate."""
+    api_key = os.environ.get("USDA_API_KEY")
+    if not api_key:
+        return None
+
+    normalized = normalize(name)
+    if normalized in _USDA_CACHE:
+        return _USDA_CACHE[normalized]
+
+    try:
+        response = requests.get(
+            USDA_BASE_URL,
+            params={
+                "query": name,
+                "api_key": api_key,
+                "dataType": "Foundation,SR Legacy",
+                "pageSize": 5,
+            },
+            timeout=10,
+        )
+    except requests.exceptions.ConnectionError:
+        raise RuntimeError("Couldn't reach the USDA FoodData Central API. Check your network connection.")
+    except requests.exceptions.Timeout:
+        raise RuntimeError("The USDA API took too long to respond.")
+
+    if response.status_code in (401, 403):
+        raise RuntimeError("USDA API key is missing or invalid (check USDA_API_KEY).")
+    if response.status_code == 429:
+        raise RuntimeError("USDA API rate limit hit — try again in a moment.")
+    if response.status_code != 200:
+        raise RuntimeError(f"USDA API returned an error (status {response.status_code}): {response.text}")
+
+    foods = response.json().get("foods", [])
+    for food in foods:
+        macros = _extract_usda_macros(food)
+        if macros is not None:
+            result = (macros, food["description"])
+            _USDA_CACHE[normalized] = result
+            return result
+
     return None
 
 
@@ -100,8 +144,8 @@ def calculate_macros(entries):
     return totals
 
 
-def has_protein_source(matched_names):
-    return any(name in PROTEIN_SOURCES for name in matched_names)
+def has_protein_source(dish_entries):
+    return any(macros["protein"] >= PROTEIN_SOURCE_THRESHOLD for _name, _grams, macros in dish_entries)
 
 
 def build_prompt(names, needs_substitution_hint):
@@ -259,7 +303,7 @@ def new_chat_state():
     return {"phase": "awaiting_ingredient", "dish_entries": [], "display_names": []}
 
 
-def handle_message(state, text, db, config):
+def handle_message(state, text, config):
     """Advance the conversation by one user message.
     Returns (bot_reply_lines: list[str], new_state, session_over: bool)."""
     phase = state["phase"]
@@ -272,20 +316,24 @@ def handle_message(state, text, db, config):
             return (["Please enter an ingredient."], state, False)
 
         name, grams = parse_ingredient_input(raw)
-        kb_key = match_ingredient(name, db)
 
-        if kb_key is not None:
-            macros = db[kb_key]
-            display_name = kb_key
+        try:
+            usda_result = search_usda(name)
+        except RuntimeError as e:
+            print(f"[usda] {e}")
+            usda_result = None
+
+        if usda_result is not None:
+            macros, display_name = usda_result
         else:
             try:
                 macros = estimate_macros_llm(name, config)
             except InvalidIngredientError:
-                return ([f"'{name}' isn't in the knowledge base — asking the model to estimate its macros...",
+                return ([f"'{name}' isn't a USDA match — asking the model to estimate its macros...",
                          f"'{name}' doesn't look like a real ingredient — ignoring it. "
                          "Enter another ingredient whenever you're ready."], state, False)
             except RuntimeError as e:
-                return ([f"'{name}' isn't in the knowledge base — asking the model to estimate its macros...",
+                return ([f"'{name}' isn't a USDA match — asking the model to estimate its macros...",
                          f"Error: {e}"], state, False)
             display_name = name
 
@@ -294,14 +342,14 @@ def handle_message(state, text, db, config):
         new_state = {"phase": "awaiting_generate_confirm", "dish_entries": dish_entries, "display_names": display_names}
 
         replies = []
-        if kb_key is None:
-            replies.append(f"'{name}' isn't in the knowledge base — asking the model to estimate its macros...")
+        if usda_result is None:
+            replies.append(f"'{name}' isn't a USDA match — asking the model to estimate its macros...")
         replies.append(f"Added {display_name} ({grams:g}g). Generate the recipe now? (y/n)")
         return (replies, new_state, False)
 
     if phase == "awaiting_generate_confirm":
         if normalize(text) == "y":
-            needs_hint = not has_protein_source(display_names)
+            needs_hint = not has_protein_source(dish_entries)
             prompt = build_prompt(display_names, needs_hint)
             try:
                 recipe = call_llm(prompt, config, max_tokens=1500)

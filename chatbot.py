@@ -4,7 +4,6 @@ import engine
 
 
 def main():
-    db = engine.load_ingredients_db(engine.DATA_PATH)
     config = engine.load_config(engine.CONFIG_PATH)
     state = engine.new_chat_state()
 
@@ -20,7 +19,7 @@ def main():
         if state["phase"] == "awaiting_generate_confirm" and engine.normalize(text) == "y":
             print("\nAsking the model for a recipe...")
 
-        replies, state, session_over = engine.handle_message(state, text, db, config)
+        replies, state, session_over = engine.handle_message(state, text, config)
         for line in replies:
             print(line)
 
